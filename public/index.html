@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Realtime Chat</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  :root {
+    --ink: #1f2a24;
+    --paper: #f6f3ec;
+    --moss: #3f5b47;
+    --moss-light: #6b8a72;
+    --clay: #c46a3f;
+    --line: #d8d2c2;
+    --warn: #b5484c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #ddd6c4; }
+  body { display: flex; align-items: center; justify-content: center; font-family: 'Segoe UI', Georgia, sans-serif; }
+  #app {
+    background: var(--paper);
+    color: var(--ink);
+    height: 100vh;
+    max-height: 700px;
+    width: 100%;
+    max-width: 480px;
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.15);
+  }
+  .header { background: var(--moss); color: var(--paper); padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; font-weight: 700; font-family: Georgia, serif; }
+  .header .sub { font-size: 11px; opacity: .8; margin-top: 2px; }
+  .status { display: flex; align-items: center; font-size: 11px; opacity: .9; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #9fd8ab; display: inline-block; margin-right: 5px; }
+  .dot.off { background: #e0a89e; }
+  .dot.pending { background: #e8d18a; }
+
+  .tabs { display: flex; gap: 6px; padding: 8px 10px; background: #ece7d9; overflow-x: auto; flex-shrink: 0; border-bottom: 1px solid var(--line); }
+  .tab { position: relative; padding: 7px 12px; border-radius: 16px; font-size: 12.5px; font-weight: 600; background: #fff; border: 1px solid var(--line); color: var(--ink); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+  .tab.active { background: var(--moss); color: #fff; border-color: var(--moss); }
+  .tab .badge { position: absolute; top: -5px; right: -5px; background: var(--clay); color: #fff; font-size: 9.5px; font-weight: 700; min-width: 15px; height: 15px; border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 0 3px; }
+  .tab.add { background: transparent; border: 1px dashed #b6ae9c; color: #6b6357; }
+
+  .joinbar { display: flex; gap: 6px; padding: 8px 10px; background: #ece7d9; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .joinbar input { flex: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+  .joinbar button, .joinbar .cancel { padding: 7px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600; border: none; cursor: pointer; }
+  .joinbar button { background: var(--clay); color: #fff; }
+  .joinbar .cancel { background: transparent; color: #6b6357; }
+
+  .setup { padding: 34px 28px; display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; flex: 1; justify-content: center; }
+  .setup h2 { margin: 0 0 4px; font-size: 19px; color: var(--moss); font-family: Georgia, serif; }
+  .setup p { margin: 0 0 6px; font-size: 13px; color: #6b6357; }
+  .setup input { padding: 10px 14px; border: 1px solid var(--line); text-align: center; border-radius: 6px; width: 100%; max-width: 220px; font-size: 14px; background: #fff; }
+  .setup button.primary { background: var(--clay); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: 600; }
+  .setup button:disabled { opacity: .5; cursor: default; }
+  .linkbtn { background: none; border: none; color: var(--moss); font-size: 12px; text-decoration: underline; cursor: pointer; padding: 4px; }
+
+  .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 9px; }
+  .bubble { max-width: 75%; padding: 9px 13px; border-radius: 14px; font-size: 14px; line-height: 1.45; word-wrap: break-word; }
+  .bubble .name { font-size: 10.5px; font-weight: 700; color: var(--moss); margin-bottom: 2px; display: block; }
+  .bubble .time { font-size: 9.5px; color: #9a9284; margin-top: 3px; display: block; }
+  .mine { align-self: flex-end; background: var(--moss); color: var(--paper); border-bottom-right-radius: 4px; }
+  .mine .name { display: none; }
+  .mine .time { color: #cfe0d3; text-align: right; }
+  .theirs { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .empty { margin: auto; text-align: center; color: #a39a8b; font-size: 13px; padding: 20px; line-height: 1.6; }
+
+  .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); background: #fff; flex-shrink: 0; }
+  .composer input { flex: 1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 20px; font-size: 14px; }
+  .composer button { background: var(--clay); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: 600; }
+  .composer input:focus, .setup input:focus { outline: 2px solid var(--moss-light); }
+  .err { color: var(--warn); font-size: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+(function () {
+  const NAME_KEY = 'rtchat:name';
+  const ROOMS_KEY = 'rtchat:rooms';
+
+  let myName = null;
+  let socket = null;
+  let connState = 'pending'; // pending | on | off
+  let rooms = {};            // { code: { messages: [], unread: 0, seen: Set, joined: bool } }
+  let roomOrder = [];
+  let activeRoom = null;
+  let showJoinBar = false;
+
+  const app = document.getElementById('app');
+
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+  function fmtTime(ts) {
+    return new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  function randomRoom() {
+    return Math.random().toString(36).slice(2, 7).toUpperCase();
+  }
+  function msgId(m) {
+    return m.id || (m.sender + '|' + m.ts + '|' + m.text);
+  }
+  function persistRoomList() {
+    try { localStorage.setItem(ROOMS_KEY, JSON.stringify(roomOrder)); } catch (e) {}
+  }
+
+  // ---------- Setup screen ----------
+  function renderSetup(err) {
+    const suggested = randomRoom();
+    app.innerHTML = `
+      <div class="header">
+        <div>
+          <h1>Realtime Chat</h1>
+          <div class="sub">you and your friend(s)</div>
+        </div>
+      </div>
+      <div class="setup">
+        <h2>Before you start</h2>
+        <p>Pick a name and a room code. Share the same room code with your friend so they can join.</p>
+        <input id="nameInput" type="text" placeholder="Your name" maxlength="20" />
+        <input id="roomInput" type="text" placeholder="Room code" maxlength="12" value="${suggested}" />
+        <button class="linkbtn" id="newRoomBtn">Generate new code</button>
+        <button class="primary" id="startBtn">Start chatting</button>
+        <div class="err">${err ? esc(err) : ''}</div>
+      </div>
+    `;
+    const nameInput = document.getElementById('nameInput');
+    const roomInput = document.getElementById('roomInput');
+    const btn = document.getElementById('startBtn');
+    nameInput.focus();
+
+    document.getElementById('newRoomBtn').addEventListener('click', () => {
+      roomInput.value = randomRoom();
+    });
+    roomInput.addEventListener('input', () => {
+      roomInput.value = roomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    });
+
+    const go = () => {
+      const name = nameInput.value.trim();
+      const room = roomInput.value.trim();
+      if (!name || !room) return;
+      btn.disabled = true;
+      myName = name;
+      try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+      addRoom(room, true);
+      persistRoomList();
+      boot();
+    };
+    btn.addEventListener('click', go);
+    [nameInput, roomInput].forEach(el => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
+  }
+
+  // ---------- Room management ----------
+  function addRoom(code, makeActive) {
+    if (rooms[code]) {
+      if (makeActive) activeRoom = code;
+      return;
+    }
+    rooms[code] = { messages: [], unread: 0, seen: new Set(), joined: false };
+    roomOrder.push(code);
+    if (makeActive || !activeRoom) activeRoom = code;
+    if (socket && connState === 'on') {
+      socket.emit('join_room', code);
+    }
+  }
+
+  // ---------- UI ----------
+  function statusLabel() {
+    if (connState === 'on') return 'Live';
+    if (connState === 'off') return 'Disconnected';
+    return 'Connecting...';
+  }
+  function statusDotClass() {
+    if (connState === 'on') return '';
+    if (connState === 'off') return 'off';
+    return 'pending';
+  }
+
+  function renderTabs() {
+    const tabsHtml = roomOrder.map(code => {
+      const r = rooms[code];
+      const badge = (code !== activeRoom && r.unread > 0)
+        ? `<span class="badge">${r.unread > 9 ? '9+' : r.unread}</span>` : '';
+      return `<div class="tab ${code === activeRoom ? 'active' : ''}" data-room="${esc(code)}">${esc(code)}${badge}</div>`;
+    }).join('');
+    return `<div class="tabs" id="tabsRow">${tabsHtml}<div class="tab add" id="addRoomTab">+ Join room</div></div>`;
+  }
+
+  function renderApp() {
+    // Preserve whatever the user was mid-typing before we blow away the DOM,
+    // so an incoming message from someone else doesn't wipe their draft.
+    const prevMsgInput = document.getElementById('msgInput');
+    const prevJoinInput = document.getElementById('joinInput');
+    const draftMsg = prevMsgInput ? prevMsgInput.value : '';
+    const draftMsgFocused = !!prevMsgInput && document.activeElement === prevMsgInput;
+    const draftMsgSelStart = prevMsgInput ? prevMsgInput.selectionStart : null;
+    const draftMsgSelEnd = prevMsgInput ? prevMsgInput.selectionEnd : null;
+    const draftJoin = prevJoinInput ? prevJoinInput.value : '';
+    const draftJoinFocused = !!prevJoinInput && document.activeElement === prevJoinInput;
+
+    const room = rooms[activeRoom];
+    const listHtml = room && room.messages.length
+      ? room.messages.map(m => {
+          const mine = m.sender === myName;
+          return `
+            <div class="bubble ${mine ? 'mine' : 'theirs'}">
+              <span class="name">${esc(m.sender)}</span>
+              ${esc(m.text)}
+              <span class="time">${fmtTime(m.ts)}</span>
+            </div>
+          `;
+        }).join('')
+      : `<div class="empty">Room: <b>${esc(activeRoom || '')}</b><br>No messages yet. Share this room code with your friend and say hi.</div>`;
+
+    const joinBarHtml = showJoinBar ? `
+      <div class="joinbar">
+        <input id="joinInput" type="text" placeholder="Enter room code" maxlength="12" value="${esc(draftJoin)}" />
+        <button id="joinGoBtn">Join</button>
+        <button class="cancel" id="joinCancelBtn">Cancel</button>
+      </div>
+    ` : '';
+
+    app.innerHTML = `
+      <div class="header">
+        <div>
+          <h1>${esc(activeRoom || 'Realtime Chat')}</h1>
+          <div class="sub">signed in as ${esc(myName)}</div>
+        </div>
+        <div class="status"><span class="dot ${statusDotClass()}"></span>${statusLabel()}</div>
+      </div>
+      ${renderTabs()}
+      ${joinBarHtml}
+      <div class="messages" id="msgList">${listHtml}</div>
+      <div class="composer">
+        <input id="msgInput" type="text" placeholder="Type a message..." maxlength="500" value="${esc(draftMsg)}" />
+        <button id="sendBtn">Send</button>
+      </div>
+    `;
+
+    const list = document.getElementById('msgList');
+    list.scrollTop = list.scrollHeight;
+
+    // Restore focus/cursor position on the message box so typing isn't interrupted
+    // by a message arriving from someone else mid-keystroke.
+    const newMsgInput = document.getElementById('msgInput');
+    if (newMsgInput && draftMsgFocused) {
+      newMsgInput.focus();
+      if (draftMsgSelStart !== null && draftMsgSelEnd !== null) {
+        try { newMsgInput.setSelectionRange(draftMsgSelStart, draftMsgSelEnd); } catch (e) {}
+      }
+    }
+    const newJoinInput = document.getElementById('joinInput');
+    if (newJoinInput && draftJoinFocused) {
+      newJoinInput.focus();
+      const len = newJoinInput.value.length;
+      try { newJoinInput.setSelectionRange(len, len); } catch (e) {}
+    }
+
+    document.getElementById('tabsRow').addEventListener('click', (e) => {
+      const t = e.target.closest('.tab');
+      if (!t) return;
+      const code = t.getAttribute('data-room');
+      if (code) {
+        activeRoom = code;
+        rooms[code].unread = 0;
+        renderApp();
+      }
+    });
+    document.getElementById('addRoomTab').addEventListener('click', () => {
+      showJoinBar = !showJoinBar;
+      renderApp();
+      if (showJoinBar) {
+        const ji = document.getElementById('joinInput');
+        if (ji) ji.focus();
+      }
+    });
+
+    if (showJoinBar) {
+      const joinInput = document.getElementById('joinInput');
+      const doJoin = () => {
+        const code = joinInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!code) return;
+        showJoinBar = false;
+        addRoom(code, true);
+        persistRoomList();
+        renderApp();
+      };
+      document.getElementById('joinGoBtn').addEventListener('click', doJoin);
+      document.getElementById('joinCancelBtn').addEventListener('click', () => { showJoinBar = false; renderApp(); });
+      joinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin(); });
+    }
+
+    const input = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    if (!showJoinBar) input.focus();
+
+    const send = () => {
+      const text = input.value.trim();
+      if (!text || !activeRoom || connState !== 'on') return;
+      input.value = '';
+      socket.emit('send_message', { room: activeRoom, sender: myName, text });
+    };
+    sendBtn.addEventListener('click', send);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  }
+
+  function handleIncoming(code, m) {
+    const r = rooms[code];
+    if (!r) return;
+    const id = msgId(m);
+    if (r.seen.has(id)) return;
+    r.seen.add(id);
+    r.messages.push(m);
+    if (code !== activeRoom) r.unread += 1;
+    renderApp();
+  }
+
+  function connectSocket() {
+    connState = 'pending';
+    socket = io();
+
+    socket.on('connect', () => {
+      connState = 'on';
+      roomOrder.forEach(code => socket.emit('join_room', code));
+      renderApp();
+    });
+
+    socket.on('room_history', ({ room, messages }) => {
+      const r = rooms[room];
+      if (!r) return;
+      r.joined = true;
+      r.messages = messages;
+      r.seen = new Set(messages.map(msgId));
+      renderApp();
+    });
+
+    socket.on('new_message', ({ room, message }) => {
+      handleIncoming(room, message);
+    });
+
+    socket.on('disconnect', () => { connState = 'off'; renderApp(); });
+    socket.on('connect_error', () => { connState = 'off'; renderApp(); });
+  }
+
+  function boot() {
+    renderApp();
+    connectSocket();
+  }
+
+  function init() {
+    try {
+      const name = localStorage.getItem(NAME_KEY);
+      if (!name) { renderSetup(); return; }
+      myName = name;
+
+      let savedRooms = [];
+      try {
+        const raw = localStorage.getItem(ROOMS_KEY);
+        savedRooms = raw ? JSON.parse(raw) : [];
+      } catch (e) { savedRooms = []; }
+
+      if (!savedRooms.length) { renderSetup(); return; }
+
+      savedRooms.forEach(code => addRoom(code, false));
+      activeRoom = roomOrder[0];
+      boot();
+    } catch (e) {
+      renderSetup();
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
